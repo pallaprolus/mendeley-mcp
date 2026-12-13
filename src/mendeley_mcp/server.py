@@ -110,6 +110,11 @@ async def get_client() -> MendeleyClient:
     return _client
 
 
+def _truncate(text: str | None, limit: int = 500) -> str | None:
+    """Shorten long free text in document listings."""
+    return text[:limit] + "..." if text and len(text) > limit else text
+
+
 def format_document(doc: Document) -> dict[str, Any]:
     """Format a document for output."""
     return {
@@ -122,15 +127,18 @@ def format_document(doc: Document) -> dict[str, Any]:
         "year": doc.year,
         "type": doc.type,
         "source": doc.source,
-        "abstract": (
-            doc.abstract[:500] + "..."
-            if doc.abstract and len(doc.abstract) > 500
-            else doc.abstract
-        ),
+        "abstract": _truncate(doc.abstract),
         "identifiers": doc.identifiers,
         "keywords": doc.keywords,
         "tags": doc.tags,
         "has_pdf": doc.file_attached,
+        "starred": doc.starred,
+        "read": doc.read,
+        # Full note text: mendeley_get_annotations.
+        "notes": _truncate(doc.notes),
+        "volume": doc.volume,
+        "pages": doc.pages,
+        "publisher": doc.publisher,
         "citation": doc.format_citation(),
     }
 
