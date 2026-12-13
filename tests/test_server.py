@@ -502,6 +502,33 @@ async def test_mendeley_update_document_returns_formatted_document(
     )
 
 
+def test_format_document_exposes_reading_and_publication_fields() -> None:
+    """Documents should carry starred, read, notes, and publication details."""
+    doc = Document(
+        id="doc-123",
+        title="A Paper",
+        type="journal",
+        authors=[],
+        starred=True,
+        read=True,
+        notes="n" * 600,
+        volume="12",
+        pages="101-115",
+        publisher="Springer",
+    )
+
+    payload = server.format_document(doc)
+
+    assert payload["starred"] is True
+    assert payload["read"] is True
+    assert payload["notes"] == "n" * 500 + "..."
+    assert (payload["volume"], payload["pages"], payload["publisher"]) == (
+        "12",
+        "101-115",
+        "Springer",
+    )
+
+
 async def test_mendeley_update_document_requires_at_least_one_field(
     patched_server_client: tuple[SimpleNamespace, AsyncMock],
 ) -> None:

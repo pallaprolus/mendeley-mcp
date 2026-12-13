@@ -69,9 +69,17 @@ class TestDocument:
             "abstract": "This is a test abstract.",
             "source": "Nature",
             "identifiers": {"doi": "10.1234/test"},
+            "starred": True,
+            "read": True,
+            "notes": "Key paper for chapter 2.",
+            "volume": "12",
+            "pages": "101-115",
+            "publisher": "Springer",
         }
         doc = Document.from_api(api_data)
 
+        assert (doc.starred, doc.read, doc.notes) == (True, True, "Key paper for chapter 2.")
+        assert (doc.volume, doc.pages, doc.publisher) == ("12", "101-115", "Springer")
         assert doc.id == "doc-123"
         assert doc.title == "Test Paper"
         assert doc.type == "journal"
@@ -92,6 +100,8 @@ class TestDocument:
         assert doc.title == "Untitled"
         assert doc.type == "unknown"
         assert doc.authors == []
+        assert (doc.starred, doc.read) == (False, False)
+        assert (doc.notes, doc.volume, doc.pages, doc.publisher) == (None, None, None, None)
 
     def test_format_citation(self):
         """Test citation formatting."""
@@ -931,6 +941,7 @@ class TestDocumentPagination:
         assert [d.id for d in documents] == [f"d{i}" for i in range(250)]
         assert [r.url.params["limit"] for r in seen] == ["100", "100", "100"]
         assert all(r.url.params["query"] == "graph" for r in seen)
+        assert all(r.url.params["view"] == "all" for r in seen)
 
     @pytest.mark.anyio
     async def test_empty_page_ends_pagination(self, mendeley_client):

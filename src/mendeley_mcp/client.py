@@ -120,6 +120,12 @@ class Document:
     file_attached: bool = False
     created: str | None = None
     last_modified: str | None = None
+    starred: bool = False
+    read: bool = False
+    notes: str | None = None
+    volume: str | None = None
+    pages: str | None = None
+    publisher: str | None = None
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Document:
@@ -139,6 +145,12 @@ class Document:
             file_attached=data.get("file_attached", False),
             created=data.get("created"),
             last_modified=data.get("last_modified"),
+            starred=data.get("starred", False),
+            read=data.get("read", False),
+            notes=data.get("notes"),
+            volume=data.get("volume"),
+            pages=data.get("pages"),
+            publisher=data.get("publisher"),
         )
 
     def format_citation(self) -> str:
@@ -451,7 +463,8 @@ class MendeleyClient:
             "/search/documents",
             "document search",
             accept=DOCUMENT_MEDIA_TYPE,
-            params={"query": query, "limit": min(limit, MAX_SEARCH_PAGE_LIMIT)},
+            # view=all adds starred, read, and notes, which search omits by default.
+            params={"query": query, "limit": min(limit, MAX_SEARCH_PAGE_LIMIT), "view": "all"},
             max_items=limit,
         )
         return [Document.from_api(doc) for doc in data]
