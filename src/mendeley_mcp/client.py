@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -408,10 +409,12 @@ class MendeleyClient:
         accept: str,
         params: dict[str, Any],
         max_items: int | None = None,
+        parse: Callable[[httpx.Response], list[Any]] | None = None,
     ) -> list[Any]:
         """GET a list endpoint and follow Mendeley's Link rel="next" pagination.
 
         Stops after max_items results when given, otherwise when the list ends.
+        parse turns a page into items; the default reads a JSON array.
         """
         items: list[Any] = []
         url = path
@@ -419,7 +422,11 @@ class MendeleyClient:
         pages = 0
         while True:
             response = await self._request("GET", url, accept=accept, params=page_params)
-            page = self._json_array(response.json(), resource_name)
+            page = (
+                parse(response)
+                if parse
+                else self._json_array(response.json(), resource_name)
+            )
             items.extend(page)
             pages += 1
             if max_items is not None and len(items) >= max_items:
@@ -734,13 +741,23 @@ class MendeleyClient:
         )
         return self._json_array(response.json(), "annotation list")
 
+    @staticmethod
+    def _bibtex_entries(response: httpx.Response) -> list[str]:
+        """Split a BibTeX page into entries, each starting with '@' at line start."""
+        # ponytail: assumes no field line begins with '@'; Mendeley indents fields.
+        entries = re.split(r"(?m)^(?=@)", response.text)
+        return [e if e.endswith("\n") else e + "\n" for e in entries if e.strip()]
+
     async def export_bibtex(
         self,
         document_id: str | None = None,
         folder_id: str | None = None,
-        limit: int = 50,
+        limit: int | None = None,
     ) -> str:
-        """Export one document or a folder's documents as BibTeX."""
+        """Export one document or a folder's documents as BibTeX.
+
+        Folder exports follow pagination; limit caps the entry count (None = all).
+        """
         if document_id:
             response = await self._request(
                 "GET",
@@ -748,12 +765,18 @@ class MendeleyClient:
                 accept=BIBTEX_MEDIA_TYPE,
             )
         elif folder_id:
-            response = await self._request(
-                "GET",
+            entries = await self._get_all_pages(
                 "/documents",
+                "BibTeX export",
                 accept=BIBTEX_MEDIA_TYPE,
-                params={"folder_id": folder_id, "limit": limit},
+                params={
+                    "folder_id": folder_id,
+                    "limit": min(limit or MAX_PAGE_LIMIT, MAX_PAGE_LIMIT),
+                },
+                max_items=limit,
+                parse=self._bibtex_entries,
             )
+            return "".join(entries)
         else:
             raise ValueError("Either document_id or folder_id must be provided")
         return response.text

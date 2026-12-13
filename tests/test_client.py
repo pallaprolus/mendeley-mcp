@@ -551,23 +551,42 @@ class TestMendeleyClientDocumentManagement:
         )
 
     @pytest.mark.anyio
-    async def test_export_bibtex_for_folder(self, mendeley_client):
-        """Test folder BibTeX export scopes the document listing to the folder."""
-        bibtex = "@article{a,}\n@article{b,}\n"
-        response = Mock()
-        response.text = bibtex
-        request_mock = AsyncMock(return_value=response)
-        mendeley_client._request = request_mock
+    async def test_export_bibtex_for_folder_follows_next_links(self, mendeley_client):
+        """Test folder BibTeX export fetches every page, not just the first 50."""
+        next_url = "https://api.mendeley.com/documents?folder_id=folder-123&marker=m&limit=500"
+        page1 = "".join(f"@article{{k{i},\n  title = {{T{i}}}\n}}\n" for i in range(500))
+        page2 = "@article{k500,\n  title = {T500}\n}\n@book{k501,\n}\n"
+        seen = []
 
-        result = await mendeley_client.export_bibtex(folder_id="folder-123", limit=25)
+        def handler(request):
+            seen.append(request)
+            if request.url.params.get("marker") is None:
+                return httpx.Response(
+                    200, text=page1, headers={"Link": f'<{next_url}>; rel="next"'}
+                )
+            return httpx.Response(200, text=page2)
 
-        assert result == bibtex
-        request_mock.assert_awaited_once_with(
-            "GET",
-            "/documents",
-            accept=BIBTEX_MEDIA_TYPE,
-            params={"folder_id": "folder-123", "limit": 25},
-        )
+        TestFolderPagination._use_transport(mendeley_client, handler)
+
+        result = await mendeley_client.export_bibtex(folder_id="folder-123")
+
+        assert result == page1 + page2
+        assert seen[0].url.params["folder_id"] == "folder-123"
+        assert seen[0].url.params["limit"] == "500"
+        assert str(seen[1].url) == next_url
+        assert all(r.headers["Accept"] == BIBTEX_MEDIA_TYPE for r in seen)
+
+    @pytest.mark.anyio
+    async def test_export_bibtex_for_folder_honors_limit(self, mendeley_client):
+        """Test an explicit limit caps the number of exported entries."""
+        def handler(request):
+            return httpx.Response(200, text="@article{a,}\n@article{b,}\n@article{c,}\n")
+
+        TestFolderPagination._use_transport(mendeley_client, handler)
+
+        result = await mendeley_client.export_bibtex(folder_id="folder-123", limit=2)
+
+        assert result == "@article{a,}\n@article{b,}\n"
 
     @pytest.mark.anyio
     async def test_export_bibtex_requires_a_target(self, mendeley_client):

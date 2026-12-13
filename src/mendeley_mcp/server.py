@@ -895,7 +895,7 @@ async def mendeley_get_annotations(
 async def mendeley_export_bibtex(
     document_id: str | None = None,
     folder_id: str | None = None,
-    limit: int = 50,
+    limit: int | None = None,
 ) -> str:
     """
     Export library documents as BibTeX.
@@ -903,7 +903,7 @@ async def mendeley_export_bibtex(
     Args:
         document_id: Export a single document by ID
         folder_id: Export all documents in a folder by folder ID
-        limit: Maximum number of entries when exporting a folder (default 50)
+        limit: Maximum number of entries when exporting a folder (default: all)
 
     Returns:
         Raw BibTeX text, or a JSON error object on failure

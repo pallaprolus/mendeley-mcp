@@ -609,7 +609,7 @@ async def test_mendeley_export_bibtex_returns_raw_text_for_document(
     client.export_bibtex.assert_awaited_once_with(
         document_id="doc-123",
         folder_id=None,
-        limit=50,
+        limit=None,
     )
 
 
