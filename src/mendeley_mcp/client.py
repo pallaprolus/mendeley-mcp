@@ -748,6 +748,43 @@ class MendeleyClient:
         entries = re.split(r"(?m)^(?=@)", response.text)
         return [e if e.endswith("\n") else e + "\n" for e in entries if e.strip()]
 
+    async def add_note(self, document_id: str, text: str) -> dict[str, Any]:
+        """Add text to a document's note, creating the note or appending to it.
+
+        Mendeley keeps one general note per document, addressed by the document
+        ID; a second POST is rejected with 409, so append to the existing one.
+        """
+        try:
+            response = await self._request(
+                "POST",
+                "/annotations",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"document_id": document_id, "type": "note", "text": text},
+                headers=self._content_type_headers(ANNOTATION_MEDIA_TYPE),
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 409:
+                raise
+            # ponytail: read-then-write, so an edit made between GET and PATCH is
+            # overwritten; fine for a single user, needs a version check otherwise.
+            existing = self._json_object(
+                (await self._request(
+                    "GET",
+                    f"/annotations/{document_id}",
+                    accept=ANNOTATION_MEDIA_TYPE,
+                )).json(),
+                "annotation",
+            )
+            current = existing.get("text") or ""
+            response = await self._request(
+                "PATCH",
+                f"/annotations/{document_id}",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"text": f"{current}\n\n{text}" if current else text},
+                headers=self._content_type_headers(ANNOTATION_MEDIA_TYPE),
+            )
+        return self._json_object(response.json(), "annotation")
+
     async def export_bibtex(
         self,
         document_id: str | None = None,
