@@ -942,6 +942,63 @@ class TestDocumentPagination:
         assert [r.url.params["limit"] for r in seen] == ["100", "100", "100"]
         assert all(r.url.params["query"] == "graph" for r in seen)
         assert all(r.url.params["view"] == "all" for r in seen)
+        assert not any("min_year" in r.url.params for r in seen)
+
+    @pytest.mark.anyio
+    async def test_search_library_year_uses_native_year_bounds(self, mendeley_client):
+        """Test year maps to min_year/max_year; Mendeley ignores a year= parameter."""
+        seen = []
+        self._use_transport(mendeley_client, self._paged_handler(seen, 5))
+
+        await mendeley_client.search_library("rag", limit=5, year=2024)
+
+        params = seen[0].url.params
+        assert (params["min_year"], params["max_year"]) == ("2024", "2024")
+        assert "year" not in params
+
+    @pytest.mark.anyio
+    async def test_search_library_filters_author_tag_folder_locally(self, mendeley_client):
+        """Test author, tag, and folder filter matches across pages, not in the request."""
+        # Page 1 has one full match; page 2 has another, so limit=2 needs both pages.
+        pages = [
+            [
+                {"id": "hit-1", "title": "A",
+                 "authors": [{"first_name": "Soyeong", "last_name": "Jeong"}],
+                 "tags": ["RAG"], "folder_uuids": ["f1"]},
+                {"id": "wrong-author", "title": "B", "authors": [{"last_name": "Smith"}],
+                 "tags": ["rag"], "folder_uuids": ["f1"]},
+                {"id": "wrong-tag", "title": "C", "authors": [{"last_name": "Jeong"}],
+                 "tags": ["ragged"], "folder_uuids": ["f1"]},
+            ],
+            [
+                {"id": "wrong-folder", "title": "D", "authors": [{"last_name": "Jeong"}],
+                 "tags": ["rag"], "folder_uuids": ["f2"]},
+                {"id": "hit-2", "title": "E", "authors": [{"last_name": "JEONG"}],
+                 "tags": ["rag"], "folder_uuids": ["f2", "f1"]},
+            ],
+        ]
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            index = len(seen) - 1
+            headers = {}
+            if index + 1 < len(pages):
+                next_url = request.url.copy_merge_params({"marker": str(index + 1)})
+                headers["Link"] = f'<{next_url}>; rel="next"'
+            return httpx.Response(200, json=pages[index], headers=headers)
+
+        self._use_transport(mendeley_client, handler)
+
+        documents = await mendeley_client.search_library(
+            "rag", limit=2, author="jeong", tag="rag", folder_id="f1"
+        )
+
+        assert [d.id for d in documents] == ["hit-1", "hit-2"]
+        assert len(seen) == 2
+        for request in seen:
+            assert not {"author", "tag", "folder_id"} & set(request.url.params)
+        assert seen[0].url.params["limit"] == "100"
 
     @pytest.mark.anyio
     async def test_empty_page_ends_pagination(self, mendeley_client):
