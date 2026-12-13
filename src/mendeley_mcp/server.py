@@ -283,12 +283,20 @@ async def get_document_metadata(
     title="Search Library",
     description=(
         "Search the authenticated Mendeley library by title, authors, abstract, "
-        "or notes and return concise document metadata, citation text, and PDF availability."
+        "or notes and return concise document metadata, citation text, and PDF availability. "
+        "Optional author, year, tag, and folder_id narrow the query's matches; a query is "
+        "always required (e.g. query='Jeong', author='Jeong' for all papers by Jeong). "
+        "Do not put field syntax like author:\"X\" in the query: Mendeley treats it as "
+        "plain text, not a filter."
     ),
 )
 async def mendeley_search_library(
     query: str,
     limit: int = 20,
+    author: str | None = None,
+    year: int | None = None,
+    tag: str | None = None,
+    folder_id: str | None = None,
 ) -> str:
     """
     Search your Mendeley library for documents.
@@ -296,18 +304,30 @@ async def mendeley_search_library(
     Args:
         query: Search query (searches title, authors, abstract, notes)
         limit: Maximum number of results (default: 20)
+        author: Keep only documents with an author whose name contains this
+            (case-insensitive, first or last name)
+        year: Keep only documents published in this year
+        tag: Keep only documents carrying this tag (case-insensitive, exact)
+        folder_id: Keep only documents in this folder (IDs from mendeley_list_folders)
 
     Returns:
         JSON array of matching documents with metadata
     """
-    client = await get_client()
-
     try:
-        documents = await client.search_library(query, limit=limit)
+        trimmed_query = _trimmed_input(query, "query")
+        client = await get_client()
+        documents = await client.search_library(
+            trimmed_query,
+            limit=limit,
+            author=_trimmed_optional_input(author) or None,
+            year=year,
+            tag=_trimmed_optional_input(tag) or None,
+            folder_id=_trimmed_optional_input(folder_id) or None,
+        )
         results = [format_document(doc) for doc in documents]
         return _json_response(results)
     except Exception as e:
-        return json.dumps({"error": str(e)})
+        return _json_error_response(_format_error_message(e))
 
 
 @mcp.tool(

@@ -464,17 +464,51 @@ class MendeleyClient:
         self,
         query: str,
         limit: int = 20,
+        *,
+        author: str | None = None,
+        year: int | None = None,
+        tag: str | None = None,
+        folder_id: str | None = None,
     ) -> list[Document]:
-        """Search documents in the user's library, paging up to limit results."""
+        """Search documents in the user's library, paging up to limit results.
+
+        Mendeley filters year itself. It rejects author and tag alongside a query
+        and ignores folder_id on search, so those three filter the matches here.
+        """
+        narrowed = bool(author or tag or folder_id)
+        # view=all adds starred, read, notes, and folder_uuids, which search omits by default.
+        params: dict[str, Any] = {
+            "query": query,
+            "limit": MAX_SEARCH_PAGE_LIMIT if narrowed else min(limit, MAX_SEARCH_PAGE_LIMIT),
+            "view": "all",
+        }
+        if year is not None:
+            params["min_year"] = params["max_year"] = year
+        # ponytail: a local filter reads every match (up to MAX_PAGES pages) before
+        # cutting to limit; fine for a personal library, costly for a huge one.
         data = await self._get_all_pages(
             "/search/documents",
             "document search",
             accept=DOCUMENT_MEDIA_TYPE,
-            # view=all adds starred, read, and notes, which search omits by default.
-            params={"query": query, "limit": min(limit, MAX_SEARCH_PAGE_LIMIT), "view": "all"},
-            max_items=limit,
+            params=params,
+            max_items=None if narrowed else limit,
         )
-        return [Document.from_api(doc) for doc in data]
+        docs = [Document.from_api(doc) for doc in data]
+        if author:
+            needle = author.casefold()
+            docs = [
+                d for d in docs
+                if any(
+                    needle in f"{a.get('first_name', '')} {a.get('last_name', '')}".casefold()
+                    for a in d.authors
+                )
+            ]
+        if tag:
+            wanted = tag.casefold()
+            docs = [d for d in docs if any(t.casefold() == wanted for t in d.tags or [])]
+        if folder_id:
+            docs = [d for d in docs if folder_id in (d.folder_uuids or [])]
+        return docs[:limit]
 
     async def get_documents(
         self,

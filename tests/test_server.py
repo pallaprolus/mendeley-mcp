@@ -34,6 +34,7 @@ def patched_server_client(
 ) -> tuple[SimpleNamespace, AsyncMock]:
     """Patch get_client() so tool tests stay focused on server behavior."""
     client = SimpleNamespace(
+        search_library=AsyncMock(name="search_library"),
         create_folder=AsyncMock(name="create_folder"),
         rename_folder=AsyncMock(name="rename_folder"),
         delete_folder=AsyncMock(name="delete_folder"),
@@ -499,6 +500,23 @@ async def test_mendeley_update_document_returns_formatted_document(
     client.update_document.assert_awaited_once_with(
         document_id="doc-123",
         updates={"title": "Corrected Title", "year": 2025},
+    )
+
+
+async def test_mendeley_search_library_passes_trimmed_filters(
+    patched_server_client: tuple[SimpleNamespace, AsyncMock],
+) -> None:
+    """The search tool should trim filters and drop blank ones before calling the client."""
+    client, _ = patched_server_client
+    client.search_library.return_value = []
+
+    result = await server.mendeley_search_library(
+        query="  rag ", author=" Jeong ", year=2024, tag="   ", folder_id=" f1 "
+    )
+
+    assert json.loads(result) == []
+    client.search_library.assert_awaited_once_with(
+        "rag", limit=20, author="Jeong", year=2024, tag=None, folder_id="f1"
     )
 
 
