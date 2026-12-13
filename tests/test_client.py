@@ -533,6 +533,94 @@ class TestMendeleyClientDocumentManagement:
         )
 
     @pytest.mark.anyio
+    async def test_add_note_posts_note_annotation(self, mendeley_client):
+        """Test a note is created as a 'note' annotation with the annotation media type."""
+        created = {"id": "ann-9", "type": "note", "text": "Read section 3"}
+        request_mock = AsyncMock(return_value=make_json_response(created))
+        mendeley_client._request = request_mock
+
+        result = await mendeley_client.add_note("doc-123", "Read section 3")
+
+        assert result == created
+        request_mock.assert_awaited_once_with(
+            "POST",
+            "/annotations",
+            accept=ANNOTATION_MEDIA_TYPE,
+            json={"document_id": "doc-123", "type": "note", "text": "Read section 3"},
+            headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+        )
+
+    @staticmethod
+    def _note_post_error(status_code):
+        request = httpx.Request("POST", "https://api.mendeley.com/annotations")
+        return httpx.HTTPStatusError(
+            "note post rejected",
+            request=request,
+            response=httpx.Response(status_code, request=request),
+        )
+
+    @pytest.mark.anyio
+    async def test_add_note_appends_when_note_exists(self, mendeley_client):
+        """Test a 409 on create falls back to appending to the existing note."""
+        merged = {"id": "doc-123", "type": "note", "text": "First\n\nSecond"}
+        request_mock = AsyncMock(
+            side_effect=[
+                self._note_post_error(409),
+                make_json_response({"id": "doc-123", "type": "note", "text": "First"}),
+                make_json_response(merged),
+            ]
+        )
+        mendeley_client._request = request_mock
+
+        result = await mendeley_client.add_note("doc-123", "Second")
+
+        assert result == merged
+        assert request_mock.await_args_list == [
+            call(
+                "POST",
+                "/annotations",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"document_id": "doc-123", "type": "note", "text": "Second"},
+                headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+            ),
+            call("GET", "/annotations/doc-123", accept=ANNOTATION_MEDIA_TYPE),
+            call(
+                "PATCH",
+                "/annotations/doc-123",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"text": "First\n\nSecond"},
+                headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+            ),
+        ]
+
+    @pytest.mark.anyio
+    async def test_add_note_append_to_empty_note_has_no_leading_gap(self, mendeley_client):
+        """Test appending to an empty existing note does not prepend blank lines."""
+        request_mock = AsyncMock(
+            side_effect=[
+                self._note_post_error(409),
+                make_json_response({"id": "doc-123", "type": "note", "text": None}),
+                make_json_response({"id": "doc-123", "type": "note", "text": "Only"}),
+            ]
+        )
+        mendeley_client._request = request_mock
+
+        await mendeley_client.add_note("doc-123", "Only")
+
+        assert request_mock.await_args_list[2].kwargs["json"] == {"text": "Only"}
+
+    @pytest.mark.anyio
+    async def test_add_note_propagates_non_conflict_errors(self, mendeley_client):
+        """Test only 409 triggers the append path; other failures are raised."""
+        request_mock = AsyncMock(side_effect=self._note_post_error(404))
+        mendeley_client._request = request_mock
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await mendeley_client.add_note("doc-123", "Text")
+
+        request_mock.assert_awaited_once()
+
+    @pytest.mark.anyio
     async def test_export_bibtex_for_single_document(self, mendeley_client):
         """Test single-document BibTeX export uses the bibtex accept header."""
         bibtex = "@article{key,\n  title = {A Paper}\n}\n"

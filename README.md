@@ -152,6 +152,7 @@ The Mendeley tools should now be available in Claude.
 | `mendeley_add_document_to_folder` | Add an existing document to an existing folder |
 | `mendeley_remove_document_from_folder` | Remove a document from a folder without deleting it |
 | `mendeley_get_annotations` | Get your PDF highlights and notes on a document |
+| `mendeley_add_document_note` | Write a note on a document |
 | `mendeley_export_bibtex` | Export a document or folder as BibTeX |
 | `mendeley_get_file_content` | Download the first attached file for a library or catalog document |
 | `mendeley_get_document_text` | Extract the full text of a document's attached PDF so the model can read the paper |
