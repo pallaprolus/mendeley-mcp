@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single request with `limit=50`, so a folder with more than 50 documents was
   cut off at 50 entries without warning. Exports now follow pagination at
   Mendeley's 500-per-page maximum; `limit` defaults to all entries and still
-  caps the count when given. Thanks to @BrianVettel (#16).
+  caps the count when given. Found and fixed by
+  [@BrianVettel](https://github.com/BrianVettel) in
+  [#16](https://github.com/pallaprolus/mendeley-mcp/pull/16).
 
 ## [0.8.0] - 2026-10-13 — Bounded PDF responses and safer search
 
