@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `mendeley_add_document_note` writes a note on a library document. Mendeley
+  keeps one note per document, so text is appended to an existing note after a
+  blank line. Contributed by [@BrianVettel](https://github.com/BrianVettel) in
+  [#17](https://github.com/pallaprolus/mendeley-mcp/pull/17).
+- `mendeley_search_library` takes optional `author`, `year`, `tag`, and
+  `folder_id` filters. Mendeley filters the year itself; it rejects author and
+  tag alongside a query and ignores `folder_id` on search, so those three are
+  applied to the query's matches by the server. Contributed by
+  [@BrianVettel](https://github.com/BrianVettel) in
+  [#17](https://github.com/pallaprolus/mendeley-mcp/pull/17).
+- Document results include `starred`, `read`, `notes` (truncated to 500
+  characters), `volume`, `pages`, and `publisher`. Contributed by
+  [@BrianVettel](https://github.com/BrianVettel) in
+  [#17](https://github.com/pallaprolus/mendeley-mcp/pull/17).
+
 ### Fixed
 - `mendeley_export_bibtex` now exports a whole folder. Folder exports sent a
   single request with `limit=50`, so a folder with more than 50 documents was
