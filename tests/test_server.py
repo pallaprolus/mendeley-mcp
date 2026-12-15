@@ -34,6 +34,7 @@ def patched_server_client(
 ) -> tuple[SimpleNamespace, AsyncMock]:
     """Patch get_client() so tool tests stay focused on server behavior."""
     client = SimpleNamespace(
+        search_library=AsyncMock(name="search_library"),
         create_folder=AsyncMock(name="create_folder"),
         rename_folder=AsyncMock(name="rename_folder"),
         delete_folder=AsyncMock(name="delete_folder"),
@@ -42,6 +43,7 @@ def patched_server_client(
         update_document=AsyncMock(name="update_document"),
         delete_document=AsyncMock(name="delete_document"),
         get_annotations=AsyncMock(name="get_annotations"),
+        add_note=AsyncMock(name="add_note"),
         export_bibtex=AsyncMock(name="export_bibtex"),
     )
     get_client = AsyncMock(return_value=client, name="get_client")
@@ -501,6 +503,50 @@ async def test_mendeley_update_document_returns_formatted_document(
     )
 
 
+async def test_mendeley_search_library_passes_trimmed_filters(
+    patched_server_client: tuple[SimpleNamespace, AsyncMock],
+) -> None:
+    """The search tool should trim filters and drop blank ones before calling the client."""
+    client, _ = patched_server_client
+    client.search_library.return_value = []
+
+    result = await server.mendeley_search_library(
+        query="  rag ", author=" Jeong ", year=2024, tag="   ", folder_id=" f1 "
+    )
+
+    assert json.loads(result) == []
+    client.search_library.assert_awaited_once_with(
+        "rag", limit=20, author="Jeong", year=2024, tag=None, folder_id="f1"
+    )
+
+
+def test_format_document_exposes_reading_and_publication_fields() -> None:
+    """Documents should carry starred, read, notes, and publication details."""
+    doc = Document(
+        id="doc-123",
+        title="A Paper",
+        type="journal",
+        authors=[],
+        starred=True,
+        read=True,
+        notes="n" * 600,
+        volume="12",
+        pages="101-115",
+        publisher="Springer",
+    )
+
+    payload = server.format_document(doc)
+
+    assert payload["starred"] is True
+    assert payload["read"] is True
+    assert payload["notes"] == "n" * 500 + "..."
+    assert (payload["volume"], payload["pages"], payload["publisher"]) == (
+        "12",
+        "101-115",
+        "Springer",
+    )
+
+
 async def test_mendeley_update_document_requires_at_least_one_field(
     patched_server_client: tuple[SimpleNamespace, AsyncMock],
 ) -> None:
@@ -592,6 +638,49 @@ async def test_mendeley_get_annotations_formats_entries(
     ]
     get_client.assert_awaited_once()
     client.get_annotations.assert_awaited_once_with(document_id="doc-123", limit=50)
+
+
+async def test_mendeley_add_document_note_returns_formatted_note(
+    patched_server_client: tuple[SimpleNamespace, AsyncMock],
+) -> None:
+    """The note tool should create the note and return it in annotation format."""
+    client, get_client = patched_server_client
+    client.add_note.return_value = {
+        "id": "ann-9",
+        "type": "note",
+        "text": "Read section 3",
+        "created": "2026-12-13T00:00:00Z",
+        "last_modified": "2026-12-13T00:00:00Z",
+    }
+
+    result = await server.mendeley_add_document_note(
+        document_id="  doc-123 ", text="Read section 3"
+    )
+
+    assert json.loads(result) == {
+        "id": "ann-9",
+        "type": "note",
+        "text": "Read section 3",
+        "color": None,
+        "pages": [],
+        "created": "2026-12-13T00:00:00Z",
+        "last_modified": "2026-12-13T00:00:00Z",
+    }
+    get_client.assert_awaited_once()
+    client.add_note.assert_awaited_once_with(document_id="doc-123", text="Read section 3")
+
+
+async def test_mendeley_add_document_note_rejects_blank_text(
+    patched_server_client: tuple[SimpleNamespace, AsyncMock],
+) -> None:
+    """A blank note should be rejected before any API call."""
+    client, get_client = patched_server_client
+
+    result = await server.mendeley_add_document_note(document_id="doc-123", text="   ")
+
+    assert _decode_tool_result(result) == {"error": "text must not be blank."}
+    get_client.assert_not_awaited()
+    client.add_note.assert_not_awaited()
 
 
 async def test_mendeley_export_bibtex_returns_raw_text_for_document(

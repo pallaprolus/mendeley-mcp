@@ -110,6 +110,11 @@ async def get_client() -> MendeleyClient:
     return _client
 
 
+def _truncate(text: str | None, limit: int = 500) -> str | None:
+    """Shorten long free text in document listings."""
+    return text[:limit] + "..." if text and len(text) > limit else text
+
+
 def format_document(doc: Document) -> dict[str, Any]:
     """Format a document for output."""
     return {
@@ -122,15 +127,18 @@ def format_document(doc: Document) -> dict[str, Any]:
         "year": doc.year,
         "type": doc.type,
         "source": doc.source,
-        "abstract": (
-            doc.abstract[:500] + "..."
-            if doc.abstract and len(doc.abstract) > 500
-            else doc.abstract
-        ),
+        "abstract": _truncate(doc.abstract),
         "identifiers": doc.identifiers,
         "keywords": doc.keywords,
         "tags": doc.tags,
         "has_pdf": doc.file_attached,
+        "starred": doc.starred,
+        "read": doc.read,
+        # Full note text: mendeley_get_annotations.
+        "notes": _truncate(doc.notes),
+        "volume": doc.volume,
+        "pages": doc.pages,
+        "publisher": doc.publisher,
         "citation": doc.format_citation(),
     }
 
@@ -275,12 +283,20 @@ async def get_document_metadata(
     title="Search Library",
     description=(
         "Search the authenticated Mendeley library by title, authors, abstract, "
-        "or notes and return concise document metadata, citation text, and PDF availability."
+        "or notes and return concise document metadata, citation text, and PDF availability. "
+        "Optional author, year, tag, and folder_id narrow the query's matches; a query is "
+        "always required (e.g. query='Jeong', author='Jeong' for all papers by Jeong). "
+        "Do not put field syntax like author:\"X\" in the query: Mendeley treats it as "
+        "plain text, not a filter."
     ),
 )
 async def mendeley_search_library(
     query: str,
     limit: int = 20,
+    author: str | None = None,
+    year: int | None = None,
+    tag: str | None = None,
+    folder_id: str | None = None,
 ) -> str:
     """
     Search your Mendeley library for documents.
@@ -288,18 +304,30 @@ async def mendeley_search_library(
     Args:
         query: Search query (searches title, authors, abstract, notes)
         limit: Maximum number of results (default: 20)
+        author: Keep only documents with an author whose name contains this
+            (case-insensitive, first or last name)
+        year: Keep only documents published in this year
+        tag: Keep only documents carrying this tag (case-insensitive, exact)
+        folder_id: Keep only documents in this folder (IDs from mendeley_list_folders)
 
     Returns:
         JSON array of matching documents with metadata
     """
-    client = await get_client()
-
     try:
-        documents = await client.search_library(query, limit=limit)
+        trimmed_query = _trimmed_input(query, "query")
+        client = await get_client()
+        documents = await client.search_library(
+            trimmed_query,
+            limit=limit,
+            author=_trimmed_optional_input(author) or None,
+            year=year,
+            tag=_trimmed_optional_input(tag) or None,
+            folder_id=_trimmed_optional_input(folder_id) or None,
+        )
         results = [format_document(doc) for doc in documents]
         return _json_response(results)
     except Exception as e:
-        return json.dumps({"error": str(e)})
+        return _json_error_response(_format_error_message(e))
 
 
 @mcp.tool(
@@ -880,6 +908,36 @@ async def mendeley_get_annotations(
             _format_annotation(a) for a in annotations if isinstance(a, dict)
         ]
         return _json_response(formatted)
+    except Exception as e:
+        return _json_error_response(_format_error_message(e))
+
+
+@mcp.tool(
+    title="Add Document Note",
+    description=(
+        "Write a note on a library document. Mendeley keeps one note per document: "
+        "if it already has one, the text is appended after a blank line. Start the "
+        "text with '[Claude]' so the user can tell your notes from their own. The "
+        "note shows in Mendeley and is returned by mendeley_get_annotations."
+    ),
+)
+async def mendeley_add_document_note(document_id: str, text: str) -> str:
+    """
+    Add a note to a document in your library, appending if one exists.
+
+    Args:
+        document_id: The library document ID
+        text: The note text
+
+    Returns:
+        JSON object with the document's full note after the write
+    """
+    try:
+        trimmed_document_id = _trimmed_input(document_id, "document_id")
+        _trimmed_input(text, "text")  # reject blank notes; keep the text as written
+        client = await get_client()
+        note = await client.add_note(document_id=trimmed_document_id, text=text)
+        return _json_response(_format_annotation(note))
     except Exception as e:
         return _json_error_response(_format_error_message(e))
 

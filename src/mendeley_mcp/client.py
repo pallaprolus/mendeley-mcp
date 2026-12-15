@@ -121,6 +121,12 @@ class Document:
     file_attached: bool = False
     created: str | None = None
     last_modified: str | None = None
+    starred: bool = False
+    read: bool = False
+    notes: str | None = None
+    volume: str | None = None
+    pages: str | None = None
+    publisher: str | None = None
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Document:
@@ -140,6 +146,12 @@ class Document:
             file_attached=data.get("file_attached", False),
             created=data.get("created"),
             last_modified=data.get("last_modified"),
+            starred=data.get("starred", False),
+            read=data.get("read", False),
+            notes=data.get("notes"),
+            volume=data.get("volume"),
+            pages=data.get("pages"),
+            publisher=data.get("publisher"),
         )
 
     def format_citation(self) -> str:
@@ -452,16 +464,51 @@ class MendeleyClient:
         self,
         query: str,
         limit: int = 20,
+        *,
+        author: str | None = None,
+        year: int | None = None,
+        tag: str | None = None,
+        folder_id: str | None = None,
     ) -> list[Document]:
-        """Search documents in the user's library, paging up to limit results."""
+        """Search documents in the user's library, paging up to limit results.
+
+        Mendeley filters year itself. It rejects author and tag alongside a query
+        and ignores folder_id on search, so those three filter the matches here.
+        """
+        narrowed = bool(author or tag or folder_id)
+        # view=all adds starred, read, notes, and folder_uuids, which search omits by default.
+        params: dict[str, Any] = {
+            "query": query,
+            "limit": MAX_SEARCH_PAGE_LIMIT if narrowed else min(limit, MAX_SEARCH_PAGE_LIMIT),
+            "view": "all",
+        }
+        if year is not None:
+            params["min_year"] = params["max_year"] = year
+        # ponytail: a local filter reads every match (up to MAX_PAGES pages) before
+        # cutting to limit; fine for a personal library, costly for a huge one.
         data = await self._get_all_pages(
             "/search/documents",
             "document search",
             accept=DOCUMENT_MEDIA_TYPE,
-            params={"query": query, "limit": min(limit, MAX_SEARCH_PAGE_LIMIT)},
-            max_items=limit,
+            params=params,
+            max_items=None if narrowed else limit,
         )
-        return [Document.from_api(doc) for doc in data]
+        docs = [Document.from_api(doc) for doc in data]
+        if author:
+            needle = author.casefold()
+            docs = [
+                d for d in docs
+                if any(
+                    needle in f"{a.get('first_name', '')} {a.get('last_name', '')}".casefold()
+                    for a in d.authors
+                )
+            ]
+        if tag:
+            wanted = tag.casefold()
+            docs = [d for d in docs if any(t.casefold() == wanted for t in d.tags or [])]
+        if folder_id:
+            docs = [d for d in docs if folder_id in (d.folder_uuids or [])]
+        return docs[:limit]
 
     async def get_documents(
         self,
@@ -747,6 +794,43 @@ class MendeleyClient:
         # ponytail: assumes no field line begins with '@'; Mendeley indents fields.
         entries = re.split(r"(?m)^(?=@)", response.text)
         return [e if e.endswith("\n") else e + "\n" for e in entries if e.strip()]
+
+    async def add_note(self, document_id: str, text: str) -> dict[str, Any]:
+        """Add text to a document's note, creating the note or appending to it.
+
+        Mendeley keeps one general note per document, addressed by the document
+        ID; a second POST is rejected with 409, so append to the existing one.
+        """
+        try:
+            response = await self._request(
+                "POST",
+                "/annotations",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"document_id": document_id, "type": "note", "text": text},
+                headers=self._content_type_headers(ANNOTATION_MEDIA_TYPE),
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 409:
+                raise
+            # ponytail: read-then-write, so an edit made between GET and PATCH is
+            # overwritten; fine for a single user, needs a version check otherwise.
+            existing = self._json_object(
+                (await self._request(
+                    "GET",
+                    f"/annotations/{document_id}",
+                    accept=ANNOTATION_MEDIA_TYPE,
+                )).json(),
+                "annotation",
+            )
+            current = existing.get("text") or ""
+            response = await self._request(
+                "PATCH",
+                f"/annotations/{document_id}",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"text": f"{current}\n\n{text}" if current else text},
+                headers=self._content_type_headers(ANNOTATION_MEDIA_TYPE),
+            )
+        return self._json_object(response.json(), "annotation")
 
     async def export_bibtex(
         self,

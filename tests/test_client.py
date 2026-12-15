@@ -69,9 +69,17 @@ class TestDocument:
             "abstract": "This is a test abstract.",
             "source": "Nature",
             "identifiers": {"doi": "10.1234/test"},
+            "starred": True,
+            "read": True,
+            "notes": "Key paper for chapter 2.",
+            "volume": "12",
+            "pages": "101-115",
+            "publisher": "Springer",
         }
         doc = Document.from_api(api_data)
 
+        assert (doc.starred, doc.read, doc.notes) == (True, True, "Key paper for chapter 2.")
+        assert (doc.volume, doc.pages, doc.publisher) == ("12", "101-115", "Springer")
         assert doc.id == "doc-123"
         assert doc.title == "Test Paper"
         assert doc.type == "journal"
@@ -92,6 +100,8 @@ class TestDocument:
         assert doc.title == "Untitled"
         assert doc.type == "unknown"
         assert doc.authors == []
+        assert (doc.starred, doc.read) == (False, False)
+        assert (doc.notes, doc.volume, doc.pages, doc.publisher) == (None, None, None, None)
 
     def test_format_citation(self):
         """Test citation formatting."""
@@ -533,6 +543,94 @@ class TestMendeleyClientDocumentManagement:
         )
 
     @pytest.mark.anyio
+    async def test_add_note_posts_note_annotation(self, mendeley_client):
+        """Test a note is created as a 'note' annotation with the annotation media type."""
+        created = {"id": "ann-9", "type": "note", "text": "Read section 3"}
+        request_mock = AsyncMock(return_value=make_json_response(created))
+        mendeley_client._request = request_mock
+
+        result = await mendeley_client.add_note("doc-123", "Read section 3")
+
+        assert result == created
+        request_mock.assert_awaited_once_with(
+            "POST",
+            "/annotations",
+            accept=ANNOTATION_MEDIA_TYPE,
+            json={"document_id": "doc-123", "type": "note", "text": "Read section 3"},
+            headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+        )
+
+    @staticmethod
+    def _note_post_error(status_code):
+        request = httpx.Request("POST", "https://api.mendeley.com/annotations")
+        return httpx.HTTPStatusError(
+            "note post rejected",
+            request=request,
+            response=httpx.Response(status_code, request=request),
+        )
+
+    @pytest.mark.anyio
+    async def test_add_note_appends_when_note_exists(self, mendeley_client):
+        """Test a 409 on create falls back to appending to the existing note."""
+        merged = {"id": "doc-123", "type": "note", "text": "First\n\nSecond"}
+        request_mock = AsyncMock(
+            side_effect=[
+                self._note_post_error(409),
+                make_json_response({"id": "doc-123", "type": "note", "text": "First"}),
+                make_json_response(merged),
+            ]
+        )
+        mendeley_client._request = request_mock
+
+        result = await mendeley_client.add_note("doc-123", "Second")
+
+        assert result == merged
+        assert request_mock.await_args_list == [
+            call(
+                "POST",
+                "/annotations",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"document_id": "doc-123", "type": "note", "text": "Second"},
+                headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+            ),
+            call("GET", "/annotations/doc-123", accept=ANNOTATION_MEDIA_TYPE),
+            call(
+                "PATCH",
+                "/annotations/doc-123",
+                accept=ANNOTATION_MEDIA_TYPE,
+                json={"text": "First\n\nSecond"},
+                headers={"Content-Type": ANNOTATION_MEDIA_TYPE},
+            ),
+        ]
+
+    @pytest.mark.anyio
+    async def test_add_note_append_to_empty_note_has_no_leading_gap(self, mendeley_client):
+        """Test appending to an empty existing note does not prepend blank lines."""
+        request_mock = AsyncMock(
+            side_effect=[
+                self._note_post_error(409),
+                make_json_response({"id": "doc-123", "type": "note", "text": None}),
+                make_json_response({"id": "doc-123", "type": "note", "text": "Only"}),
+            ]
+        )
+        mendeley_client._request = request_mock
+
+        await mendeley_client.add_note("doc-123", "Only")
+
+        assert request_mock.await_args_list[2].kwargs["json"] == {"text": "Only"}
+
+    @pytest.mark.anyio
+    async def test_add_note_propagates_non_conflict_errors(self, mendeley_client):
+        """Test only 409 triggers the append path; other failures are raised."""
+        request_mock = AsyncMock(side_effect=self._note_post_error(404))
+        mendeley_client._request = request_mock
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await mendeley_client.add_note("doc-123", "Text")
+
+        request_mock.assert_awaited_once()
+
+    @pytest.mark.anyio
     async def test_export_bibtex_for_single_document(self, mendeley_client):
         """Test single-document BibTeX export uses the bibtex accept header."""
         bibtex = "@article{key,\n  title = {A Paper}\n}\n"
@@ -862,6 +960,64 @@ class TestDocumentPagination:
         assert [d.id for d in documents] == [f"d{i}" for i in range(250)]
         assert [r.url.params["limit"] for r in seen] == ["100", "100", "100"]
         assert all(r.url.params["query"] == "graph" for r in seen)
+        assert all(r.url.params["view"] == "all" for r in seen)
+        assert not any("min_year" in r.url.params for r in seen)
+
+    @pytest.mark.anyio
+    async def test_search_library_year_uses_native_year_bounds(self, mendeley_client):
+        """Test year maps to min_year/max_year; Mendeley ignores a year= parameter."""
+        seen = []
+        self._use_transport(mendeley_client, self._paged_handler(seen, 5))
+
+        await mendeley_client.search_library("rag", limit=5, year=2024)
+
+        params = seen[0].url.params
+        assert (params["min_year"], params["max_year"]) == ("2024", "2024")
+        assert "year" not in params
+
+    @pytest.mark.anyio
+    async def test_search_library_filters_author_tag_folder_locally(self, mendeley_client):
+        """Test author, tag, and folder filter matches across pages, not in the request."""
+        # Page 1 has one full match; page 2 has another, so limit=2 needs both pages.
+        pages = [
+            [
+                {"id": "hit-1", "title": "A",
+                 "authors": [{"first_name": "Soyeong", "last_name": "Jeong"}],
+                 "tags": ["RAG"], "folder_uuids": ["f1"]},
+                {"id": "wrong-author", "title": "B", "authors": [{"last_name": "Smith"}],
+                 "tags": ["rag"], "folder_uuids": ["f1"]},
+                {"id": "wrong-tag", "title": "C", "authors": [{"last_name": "Jeong"}],
+                 "tags": ["ragged"], "folder_uuids": ["f1"]},
+            ],
+            [
+                {"id": "wrong-folder", "title": "D", "authors": [{"last_name": "Jeong"}],
+                 "tags": ["rag"], "folder_uuids": ["f2"]},
+                {"id": "hit-2", "title": "E", "authors": [{"last_name": "JEONG"}],
+                 "tags": ["rag"], "folder_uuids": ["f2", "f1"]},
+            ],
+        ]
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            index = len(seen) - 1
+            headers = {}
+            if index + 1 < len(pages):
+                next_url = request.url.copy_merge_params({"marker": str(index + 1)})
+                headers["Link"] = f'<{next_url}>; rel="next"'
+            return httpx.Response(200, json=pages[index], headers=headers)
+
+        self._use_transport(mendeley_client, handler)
+
+        documents = await mendeley_client.search_library(
+            "rag", limit=2, author="jeong", tag="rag", folder_id="f1"
+        )
+
+        assert [d.id for d in documents] == ["hit-1", "hit-2"]
+        assert len(seen) == 2
+        for request in seen:
+            assert not {"author", "tag", "folder_id"} & set(request.url.params)
+        assert seen[0].url.params["limit"] == "100"
 
     @pytest.mark.anyio
     async def test_empty_page_ends_pagination(self, mendeley_client):

@@ -152,6 +152,7 @@ The Mendeley tools should now be available in Claude.
 | `mendeley_add_document_to_folder` | Add an existing document to an existing folder |
 | `mendeley_remove_document_from_folder` | Remove a document from a folder without deleting it |
 | `mendeley_get_annotations` | Get your PDF highlights and notes on a document |
+| `mendeley_add_document_note` | Write a note on a document |
 | `mendeley_export_bibtex` | Export a document or folder as BibTeX |
 | `mendeley_get_file_content` | Download the first attached file for a library or catalog document |
 | `mendeley_get_document_text` | Extract the full text of a document's attached PDF so the model can read the paper |
@@ -603,4 +604,4 @@ This project is not affiliated with, endorsed by, or sponsored by Mendeley or El
 - [@im-alexandre](https://github.com/im-alexandre) — folder management tools, adapted from [#2](https://github.com/pallaprolus/mendeley-mcp/pull/2)
 - [@Storkholm](https://github.com/Storkholm) — reported and isolated the structured-content client behavior ([#11](https://github.com/pallaprolus/mendeley-mcp/issues/11))
 - [@HasiVS](https://github.com/HasiVS) — requested tags and keywords on document update ([#12](https://github.com/pallaprolus/mendeley-mcp/issues/12)) and reported folder-list truncation ([#13](https://github.com/pallaprolus/mendeley-mcp/issues/13))
-- [@BrianVettel](https://github.com/BrianVettel) — found and fixed the 50-entry cutoff in folder BibTeX export ([#16](https://github.com/pallaprolus/mendeley-mcp/pull/16))
+- [@BrianVettel](https://github.com/BrianVettel) — found and fixed the 50-entry cutoff in folder BibTeX export ([#16](https://github.com/pallaprolus/mendeley-mcp/pull/16)); added document notes, search filters, and extra document fields ([#17](https://github.com/pallaprolus/mendeley-mcp/pull/17))
