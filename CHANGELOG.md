@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14 — Complete BibTeX exports, search filters, and document notes
+
 ### Added
 - `mendeley_add_document_note` writes a note on a library document. Mendeley
   keeps one note per document, so text is appended to an existing note after a
@@ -282,7 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documents, citation formatting, and an OAuth CLI (`mendeley-auth`) with
   keyring-backed credential storage.
 
-[Unreleased]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.6.3...v0.7.0
 [0.6.1]: https://github.com/pallaprolus/mendeley-mcp/compare/v0.6.0...v0.6.1
