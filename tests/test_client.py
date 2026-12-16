@@ -1159,3 +1159,36 @@ async def test_actual_signed_redirect_download_logs_and_auth(mendeley_client, mo
     assert "303 See Other" in caplog.text
     assert "paper.pdf?REDACTED" in caplog.text
     assert "redirect-secret" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "document_id",
+    ["../../../documents/victim", "%2e%2e/%2E%2E/%2e%2e/documents/victim", "..%2F..%2Fx", "."],
+)
+async def test_dot_segment_ids_never_reach_the_api(mendeley_client, document_id):
+    """A traversal ID must not turn 'remove from folder' into DELETE /documents/X."""
+    sent = []
+    mendeley_client._client = httpx.AsyncClient(
+        base_url="https://api.mendeley.com",
+        transport=httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(204)),
+    )
+
+    with pytest.raises(ValueError, match="Invalid Mendeley ID"):
+        await mendeley_client.remove_document_from_folder("folder-1", document_id)
+
+    assert sent == []
+
+
+@pytest.mark.anyio
+async def test_ordinary_ids_still_reach_the_api(mendeley_client):
+    """The guard only rejects dot segments; dots inside an ID are fine."""
+    sent = []
+    mendeley_client._client = httpx.AsyncClient(
+        base_url="https://api.mendeley.com",
+        transport=httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(204)),
+    )
+
+    await mendeley_client.remove_document_from_folder("folder-1", "doc.v2..final")
+
+    assert [r.url.path for r in sent] == ["/folders/folder-1/documents/doc.v2..final"]

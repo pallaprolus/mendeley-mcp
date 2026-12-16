@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import traceback
+import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
@@ -397,6 +398,11 @@ class MendeleyClient:
         **kwargs: Any,
     ) -> httpx.Response:
         """Make an authenticated request, refreshing token if needed."""
+        # IDs are interpolated into paths; a '..' segment (even percent-encoded)
+        # would retarget the call, e.g. "remove from folder" into DELETE /documents/X.
+        raw_path = path.split("?", 1)[0].split("#", 1)[0]
+        if any(seg in (".", "..") for seg in urllib.parse.unquote(raw_path).split("/")):
+            raise ValueError("Invalid Mendeley ID: path segments '.' and '..' are not allowed.")
         generation = self._token_generation
         headers = kwargs.pop("headers", {})
         headers["Authorization"] = f"Bearer {self.credentials.access_token}"

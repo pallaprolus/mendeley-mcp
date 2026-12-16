@@ -7,6 +7,7 @@ and obtain their refresh token for use with the MCP server.
 
 from __future__ import annotations
 
+import html
 import http.server
 import json
 import os
@@ -42,11 +43,18 @@ _oauth_response: dict[str, Any] = {}
 class OAuthCallbackHandler(http.server.SimpleHTTPRequestHandler):
     """Handler for OAuth callback."""
 
+    # Set by login(); a callback whose state differs did not come from our request.
+    expected_state: str | None = None
+
     def do_GET(self) -> None:
         global _oauth_response
 
         parsed = urllib.parse.urlparse(self.path)
         params = urllib.parse.parse_qs(parsed.query)
+
+        if "code" in params and params.get("state", [None])[0] != self.expected_state:
+            params = {"error": ["state_mismatch"],
+                      "error_description": ["OAuth state mismatch; the callback was rejected."]}
 
         if "code" in params:
             _oauth_response["code"] = params["code"][0]
@@ -71,7 +79,7 @@ class OAuthCallbackHandler(http.server.SimpleHTTPRequestHandler):
             self.send_response(400)
             self.send_header("Content-type", "text/html")
             self.end_headers()
-            error_msg = _oauth_response["error"]
+            error_msg = html.escape(_oauth_response["error"])
             self.wfile.write(
                 f"""
                 <html>
@@ -292,6 +300,7 @@ def login(client_id: str, client_secret: str, port: int) -> None:
 
     redirect_uri = f"http://localhost:{port}/callback"
     state = secrets.token_urlsafe(16)
+    OAuthCallbackHandler.expected_state = state
 
     # Build authorization URL
     auth_params = {
@@ -307,7 +316,8 @@ def login(client_id: str, client_secret: str, port: int) -> None:
     click.echo(f"If the browser doesn't open, visit:\n{auth_url}\n")
 
     # Start local server for callback
-    with socketserver.TCPServer(("", port), OAuthCallbackHandler) as httpd:
+    # Loopback only: the callback carries an auth code and must not be reachable on the LAN.
+    with socketserver.TCPServer(("127.0.0.1", port), OAuthCallbackHandler) as httpd:
         # Open browser in background
         threading.Thread(target=lambda: webbrowser.open(auth_url), daemon=True).start()
 
@@ -411,13 +421,14 @@ def logout() -> None:
         click.echo("Credentials file removed.")
 
     if KEYRING_AVAILABLE:
-        try:
-            keyring.delete_password("mendeley-mcp", "client_secret")
-            keyring.delete_password("mendeley-mcp", "access_token")
-            keyring.delete_password("mendeley-mcp", "refresh_token")
-            click.echo("Keyring credentials removed.")
-        except keyring.errors.PasswordDeleteError:
-            pass
+        # Delete each key on its own: logins before v0.2.0 have no client_secret,
+        # and one missing entry must not leave the tokens behind.
+        for key in ("client_secret", "access_token", "refresh_token"):
+            try:
+                keyring.delete_password("mendeley-mcp", key)
+            except keyring.errors.PasswordDeleteError:
+                pass
+        click.echo("Keyring credentials removed.")
 
     click.echo("Logged out successfully.")
 

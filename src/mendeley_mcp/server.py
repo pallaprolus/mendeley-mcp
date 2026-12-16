@@ -353,21 +353,14 @@ async def mendeley_get_document(
 
     try:
         doc = await client.get_document(document_id)
+        # Same fields as listings, but untruncated, plus timestamps.
         result = {
-            "id": doc.id,
-            "title": doc.title,
+            **format_document(doc),
             "authors": doc.authors,
-            "year": doc.year,
-            "type": doc.type,
-            "source": doc.source,
             "abstract": doc.abstract,
-            "identifiers": doc.identifiers,
-            "keywords": doc.keywords,
-            "tags": doc.tags,
-            "has_pdf": doc.file_attached,
+            "notes": doc.notes,
             "created": doc.created,
             "last_modified": doc.last_modified,
-            "citation": doc.format_citation(),
         }
         return _json_response(result)
     except Exception as e:

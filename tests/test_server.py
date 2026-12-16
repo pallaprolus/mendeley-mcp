@@ -1513,3 +1513,38 @@ def test_zero_file_limit_is_valid_at_startup(monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "0"
+
+
+async def test_mendeley_get_document_returns_full_untruncated_fields(
+    patched_server_client: tuple[SimpleNamespace, AsyncMock],
+) -> None:
+    """The single-document view must carry everything listings do, in full."""
+    client, _ = patched_server_client
+    client.get_document = AsyncMock(
+        return_value=Document(
+            id="doc-123",
+            title="A Paper",
+            type="journal",
+            authors=[{"first_name": "Ada", "last_name": "Lovelace"}],
+            abstract="a" * 900,
+            starred=True,
+            read=True,
+            notes="n" * 900,
+            volume="12",
+            pages="101-115",
+            publisher="Springer",
+            created="2024-01-01",
+            last_modified="2024-02-01",
+        )
+    )
+
+    payload = _decode_tool_result(await server.mendeley_get_document("doc-123"))
+
+    assert payload["starred"] is True and payload["read"] is True
+    assert (payload["volume"], payload["pages"], payload["publisher"]) == (
+        "12", "101-115", "Springer",
+    )
+    assert payload["abstract"] == "a" * 900
+    assert payload["notes"] == "n" * 900
+    assert payload["authors"] == [{"first_name": "Ada", "last_name": "Lovelace"}]
+    assert (payload["created"], payload["last_modified"]) == ("2024-01-01", "2024-02-01")
